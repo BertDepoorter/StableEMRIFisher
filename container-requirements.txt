@@ -4,7 +4,7 @@ ipykernel
 pytdi
 pywavelet
 segwo
-fastemriwaveforms-cuda12x==3.0.0rc0
+fastemriwaveforms-cuda12x==2.2.1.post1
 lisaorbits>=3.0      # OEMOrbits (t0 of the Mojito orbits)
 pytest               # FEW test suite in %test
 python-dotenv        # .env credentials for the Mojito catalog
