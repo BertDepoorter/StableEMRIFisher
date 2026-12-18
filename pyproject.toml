@@ -2,13 +2,13 @@
 requires = ["setuptools >= 61.0"]
 build-backend = "setuptools.build_meta"
 
-[tool.setuptools]
-packages = ["stableemrifisher", "stableemrifisher.fisher"]
+[tool.setuptools.packages.find]
+where = ["src"]
 
 [project]
 name = "stableemrifisher"
-version = "2.0.0"
-requires-python = ">=3.9"
+version = "2.1.0"
+requires-python = ">=3.12"
 authors = [
   {name = "Shubham Kejriwal", email = "shubhamkejriwal@u.nus.edu"},
   {name = "Ollie Burke", email = "ollie.burke@l2it.in2p3.fr"},
@@ -40,22 +40,38 @@ dependencies = [
     "matplotlib>=3.10.5",
     "fastemriwaveforms>=2.2"
     "setuptools >= 61.0",
-	"corner >= 2.2.3"
+	"corner >= 2.2.3",
+    "tqdm>=4.0.0",
+    # the installation test suite (pytest), which users run before anything else
+    "pytest>=6.0.0",
 ]
 
 [project.optional-dependencies]
 # CPU-only installation (default, works on all platforms)
-cpu = ["fastemriwaveforms"]
+cpu = ["fastemriwaveforms==2.2.1.post1"]
+
+# LISA response and LISA noise PSDs (CPU builds). Pinned because the examples use the
+# lisatools.detector API, which newer lisaanalysistools releases have restructured.
+# Skipped on macOS (sys_platform 'darwin'): the PyPI macOS wheels of these two packages crash
+# when loaded together, so macOS users must build them from source first (see README.md).
+response = [
+    "lisaanalysistools==1.2.0; sys_platform != 'darwin'",
+    "fastlisaresponse==1.1.17; sys_platform != 'darwin'",
+    # lisaconstants (a lisaanalysistools dependency) warns about astropy 8 constants
+    "astropy<8; sys_platform != 'darwin'",
+]
+response-cuda12x = [
+    "lisaanalysistools-cuda12x==1.2.0; platform_system=='Linux' and platform_machine=='x86_64'",
+    "fastlisaresponse-cuda12x==1.1.17; platform_system=='Linux' and platform_machine=='x86_64'",
+    "astropy<8; platform_system=='Linux' and platform_machine=='x86_64'",
+]
 
 # Specific CUDA toolkit versions (Linux x86_64 only)
 # Note: These will install CUDA-specific versions of FastEMRIWaveforms
-cuda11x = [
-    "cupy-cuda11x>=12.0.0; platform_system=='Linux' and platform_machine=='x86_64'",
-    "fastemriwaveforms-cuda11x; platform_system=='Linux' and platform_machine=='x86_64'",
-]
+# (FEW dropped CUDA 11.x support in v2.1)
 cuda12x = [
     "cupy-cuda12x>=12.0.0; platform_system=='Linux' and platform_machine=='x86_64'",
-    "fastemriwaveforms-cuda12x; platform_system=='Linux' and platform_machine=='x86_64'",
+    "fastemriwaveforms-cuda12x==2.2.1.post1; platform_system=='Linux' and platform_machine=='x86_64'",
 ]
 
 # Documentation dependencies
@@ -63,6 +79,7 @@ docs = [
     "sphinx>=5.0.0",
     "sphinx_rtd_theme>=1.0.0",
     "nbsphinx>=0.8.0",
+    "myst-parser>=2.0.0",
     "sphinx-autodoc-typehints>=1.12.0",
     "sphinx-copybutton>=0.5.0",
     "matplotlib>=3.5.0",
@@ -72,7 +89,6 @@ docs = [
 
 # Development dependencies
 dev = [
-    "pytest>=6.0.0",
     "pytest-cov>=2.10.0",
     "pytest-xdist>=2.0.0",
     "black>=21.0.0",
@@ -95,12 +111,13 @@ stableemrifisher = ["py.typed"]
 
 [tool.pytest.ini_options]
 minversion = "6.0"
-addopts = "-ra -q --strict-markers"
+# plain `pytest` runs the fast tests; `pytest -m slow` runs the fast and the slow tests
+addopts = "-rfE --strict-markers -m fast"
 testpaths = ["tests"]
 markers = [
-    "slow: marks tests as slow (deselect with '-m \"not slow\"')",
-    "gpu: marks tests as requiring GPU (deselect with '-m \"not gpu\"')",
-    "integration: marks tests as integration tests",
+    "fast: part of the default test run (a few minutes on a CPU)",
+    "slow: extensive tests, e.g. the step-size search and the LISA response; -m slow also runs the fast tests",
+    "gpu: runs on a GPU; skipped when none is available",
 ]
 filterwarnings = [
     "ignore::UserWarning",
