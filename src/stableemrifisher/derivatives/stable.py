@@ -9,6 +9,7 @@ from few.trajectory.ode.circ1pat1r import TrajectoryCirc1PAT1R
 from few.utils.constants import Gpc, MRSUN_SI
 from tqdm import tqdm
 
+from stableemrifisher.utils.response import build_response
 from ..utils.deriv_utils.deriv_angles import viewing_angle_partials, fplus_fcross_derivs
 from .base import DerivativeBase
 from .finite_difference import check_stencil, offsets, apply_stencil
@@ -959,8 +960,6 @@ class StableDerivative(DerivativeBase):
         )
         if waveform_generator_kwargs is None:
             waveform_generator_kwargs = {}
-        if ResponseWrapper_kwargs is None:
-            ResponseWrapper_kwargs = {}
 
         # FEW loads all of a model's amplitude data (gigabytes for the Kerr
         # models) when the waveform is built, so the engine reuses the waveform
@@ -974,7 +973,9 @@ class StableDerivative(DerivativeBase):
         )
         if self.has_response:
             # applies the response to the derivative of h
-            self._engine_call = ResponseWrapper(self.engine, **ResponseWrapper_kwargs)
+            self._engine_call = build_response(
+                self.ResponseWrapper, self.engine, self.ResponseWrapper_kwargs
+            )
         else:
             self._engine_call = self.engine
 

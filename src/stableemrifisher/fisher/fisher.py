@@ -28,6 +28,7 @@ try:
 except ImportError:
     cp = None
 
+from few.utils.constants import YRSID_SI
 from few.waveform import GenerateEMRIWaveform
 
 from .defaults import (
@@ -53,6 +54,7 @@ from stableemrifisher.utils.analysis import (
 )
 from stableemrifisher.utils.noise import generate_psd, resolve_noise_model
 from stableemrifisher.utils.plot import plot_covariance_ellipses, plot_stability
+from stableemrifisher.utils.response import resolve_response
 from stableemrifisher.utils.utils import check_if_plunging
 
 logger = logging.getLogger("stableemrifisher")
@@ -102,7 +104,7 @@ class StableEMRIFisher:
         waveform_class_kwargs: Optional[Dict[str, Any]] = None,
         waveform_generator: Type = GenerateEMRIWaveform,
         waveform_generator_kwargs: Optional[Dict[str, Any]] = None,
-        ResponseWrapper: Optional[Type] = None,
+        ResponseWrapper: Optional[Union[str, Type]] = None,
         ResponseWrapper_kwargs: Optional[Dict[str, Any]] = None,
         noise_model: Optional[Callable] = None,
         noise_kwargs: Optional[Dict[str, Any]] = None,
@@ -131,10 +133,12 @@ class StableEMRIFisher:
             waveform_generator: Uninitialized waveform generator class,
                 defaults to `few.GenerateEMRIWaveform`.
             waveform_generator_kwargs: Optional kwargs for the generator.
-            ResponseWrapper: Uninitialized response wrapper class, defaults to
-                None (no response).
+            ResponseWrapper: Uninitialized response wrapper class, or the name
+                of a response backend: "fastlisaresponse"or "lisatools" 
             ResponseWrapper_kwargs: kwargs for the response wrapper. Its
-                "Tobs" and "dt" override `T` and `dt`.
+                "Tobs" and "dt" override `T` and `dt`. Without "orbits",
+                equal-armlength orbits are used. Note that "t0" means a
+                different thing in the two backends (see `utils.response`).
             noise_model: Noise PSD (1D/2D) or CSD matrix ``(N_ch, N_ch, N_f)``;
                 see `utils.noise.generate_psd` and `resolve_noise_model`.
             noise_kwargs: Noise model kwargs: a dict, or a list of dicts
@@ -185,6 +189,11 @@ class StableEMRIFisher:
             )
             ResponseWrapper_kwargs.pop("waveform_gen")
 
+        # a backend name becomes the wrapper class
+        ResponseWrapper, ResponseWrapper_kwargs = resolve_response(
+            ResponseWrapper, ResponseWrapper_kwargs
+        )
+
         # ================== Initialize the derivative ==================
         # The derivative builds and owns the waveform model (with the response,
         # if any), which is also used here to generate the waveform.
@@ -218,6 +227,20 @@ class StableEMRIFisher:
         if self.has_ResponseWrapper:
             self.T = ResponseWrapper_kwargs["Tobs"]
             self.dt = ResponseWrapper_kwargs["dt"]
+            
+            # the wrapper shortens Tobs to the time span of its orbits
+            Tobs_wrapper = getattr(self.waveform_generator, "Tobs", None)
+            if Tobs_wrapper is not None and Tobs_wrapper * YRSID_SI < (
+                self.T * YRSID_SI - self.dt
+            ):
+                logger.warning(
+                    "The response wrapper shortened Tobs from %s to %s yr (the time "
+                    "span of its orbits); using %s yr.",
+                    self.T,
+                    Tobs_wrapper,
+                    Tobs_wrapper,
+                )
+                self.T = Tobs_wrapper
         else:
             self.T = T
             self.dt = dt

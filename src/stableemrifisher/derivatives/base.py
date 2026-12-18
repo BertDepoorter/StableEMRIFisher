@@ -7,6 +7,7 @@ import numpy as np
 from few.waveform import GenerateEMRIWaveform
 
 from stableemrifisher.utils import padding
+from stableemrifisher.utils.response import build_response, resolve_response
 from .finite_difference import check_stencil, offsets, apply_stencil
 
 try:
@@ -70,7 +71,7 @@ class DerivativeBase(ABC):
             waveform_generator_kwargs (dict): kwargs for the waveform generator
                 (including those of the waveform class).
             ResponseWrapper: uninitialized response wrapper class, e.g.
-                `fastlisaresponse.ResponseWrapper`, or None for no response.
+                fastlisaresponse.ResponseWrapper, a response backend name
             ResponseWrapper_kwargs (dict): kwargs for the response wrapper.
             use_gpu (bool): use CuPy arrays.
         """
@@ -86,16 +87,21 @@ class DerivativeBase(ABC):
 
         if waveform_generator_kwargs is None:
             waveform_generator_kwargs = {}
-        if ResponseWrapper_kwargs is None:
-            ResponseWrapper_kwargs = {}
+
+        # backend name becomes the wrapper class
+        ResponseWrapper, ResponseWrapper_kwargs = resolve_response(
+            ResponseWrapper, ResponseWrapper_kwargs
+        )
+        self.ResponseWrapper = ResponseWrapper
+        self.ResponseWrapper_kwargs = ResponseWrapper_kwargs
 
         self.base_generator = waveform_generator(
             waveform_class=waveform_class, **waveform_generator_kwargs
         )
         self.has_response = ResponseWrapper is not None
         if self.has_response:
-            self.waveform_generator = ResponseWrapper(
-                self.base_generator, **ResponseWrapper_kwargs
+            self.waveform_generator = build_response(
+                ResponseWrapper, self.base_generator, ResponseWrapper_kwargs
             )
         else:
             self.waveform_generator = self.base_generator

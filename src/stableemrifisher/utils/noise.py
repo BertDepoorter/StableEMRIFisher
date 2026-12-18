@@ -404,7 +404,18 @@ def resolve_noise_model(
             "Install it, or pass a noise_model explicitly."
         )
 
-    tdi2 = ResponseWrapper_kwargs.get("tdi") == "2nd generation"
+    # "tdi" is a string, or a TDIConfig of lisatools.response (with .generation)
+    tdi = ResponseWrapper_kwargs.get("tdi", "1st generation")
+    if isinstance(tdi, str):
+        generation = {"1st generation": 1, "2nd generation": 2}.get(tdi)
+    else:
+        generation = getattr(tdi, "generation", None)
+    if generation is None:
+        logger.warning(
+            "The response uses custom TDI combinations; the default PSD uses "
+            "the 1st generation TDI noise."
+        )
+    tdi2 = generation == 2
     Tobs = ResponseWrapper_kwargs["Tobs"]
     logger.warning(
         "NOT RECOMMENDED: no noise_model was given, so a default PSD is generated "
