@@ -84,12 +84,13 @@ From: nvidia/cuda:{{ CUDA_VERSION }}-devel-ubuntu24.04
         /opt/src/GPUBackendTools
 
     # 3) lisaanalysistools with CUDA backend. Without the [testing] extra, which
-    #    pulls in gbgpu; eryn and corner are installed in the upper layer.
+    #    pulls in gbgpu. eryn is in that extra too, but lisatools/__init__.py
+    #    imports it (via analysiscontainer), so it is installed explicitly.
     uv pip install --no-build-isolation \
         -C cmake.define.LISATOOLS_WITH_GPU=ON \
         -C cmake.define.LISATOOLS_CUDA_ARCH="{{ CUDA_ARCH }}" \
         -C cmake.define.LISATOOLS_MARCH={{ MARCH }} \
-        /opt/src/lisa-analysis-tools
+        /opt/src/lisa-analysis-tools eryn
 
     # Fail the build if step 3 replaced the local GPUBackendTools checkout.
     test "$(uv pip show gpubackendtools | sed -n 's/^Version: //p')" = "{{ GBT_VERSION }}"
@@ -102,6 +103,8 @@ From: nvidia/cuda:{{ CUDA_VERSION }}-devel-ubuntu24.04
 
 %test
     export PATH=/opt/venv/bin:$PATH
+    # $HOME is read-only during `apptainer build`: matplotlib cache in tmp
+    export MPLCONFIGDIR=$(mktemp -d)
     # Import checks
     python -c "import lisatools, gpubackendtools; print('lisatools', lisatools.__file__)"
     python -c "import lisatools; print('cpu backend:', lisatools.has_backend('cpu'))"
