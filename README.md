@@ -170,6 +170,8 @@ pip install -e .
 </details>
 
 *Note: The LISA response packages (`lisaanalysistools` and `fastlisaresponse`) are optional and can also be added later without reinstalling StableEMRIFisher. Without `lisaanalysistools`, `write_psd_file` and `load_psd` are unavailable, so pass your own `noise_model` or load a saved PSD with `load_psd_from_file`.*
+
+*Response backends: `ResponseWrapper` takes a wrapper class or a backend name. `"fastlisaresponse"` is the released `fastlisaresponse` above; `"lisatools"` is `lisatools.response` from the `l2d-dev` branch of lisa-analysis-tools (for the Mojito data, installed in the container of `lisatools_cuda_x86.def` / `lisatools_env_x86.def`). The two take the same kwargs except for the start of the waveform: fastlisaresponse's `t0=X` (the cut at the start) is lisatools' `t0=0, t_buffer=X`, where lisatools' `t0` is the start time on the orbits' time axis. Without `orbits`, equal-armlength orbits are used. See `stableemrifisher/utils/response.py`.*
 <!-- install-end -->
 
 ## Run the Tests
