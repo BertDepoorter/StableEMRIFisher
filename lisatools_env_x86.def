@@ -1,0 +1,106 @@
+Bootstrap: localimage
+From: {{ BASE }}
+
+# UPPER LAYER: pure-Python dependencies and an editable StableEMRIFisher on top
+# of the CUDA base layer. Rebuild after editing the requirements file or the
+# dependencies of StableEMRIFisher; the base is reused as-is, nothing is
+# recompiled.
+#
+#   cd /home/ucl/cp3/bdepoort/LISA
+#   apptainer build lisatools.sif StableEMRIFisher/lisatools_env_x86.def
+#
+# Everything installed in the base is pinned via /opt/base-constraints.txt. A requirement that
+# needs a different version of a base package (numpy, cupy, gpubackendtools, ...) fails the build
+# then you need to redo the bottom layer.
+#
+# StableEMRIFisher is copied to its host path, /home/ucl/cp3/bdepoort/LISA/StableEMRIFisher,
+# and installed there in editable mode. At run time, binding /home/ucl/cp3/bdepoort/LISA
+# hides that copy behind the host checkout, so code changes are picked up without a
+# rebuild. Changes to its dependencies still need a rebuild.
+
+%arguments
+    BASE=/home/ucl/cp3/bdepoort/LISA/lisatools_base.sif
+    REQUIREMENTS=/home/ucl/cp3/bdepoort/LISA/StableEMRIFisher/container-requirements.txt
+
+%files
+    {{ REQUIREMENTS }} /opt/requirements.txt
+    /home/ucl/cp3/bdepoort/LISA/StableEMRIFisher /opt/src/StableEMRIFisher
+
+%environment
+    export PATH=/opt/venv/bin:$PATH
+    export VIRTUAL_ENV=/opt/venv
+    export CUDA_HOME=/usr/local/cuda
+    export LD_LIBRARY_PATH=/usr/local/cuda/lib64:${LD_LIBRARY_PATH:-}
+    export PYTHONNOUSERSITE=1
+    export LISA_DIR=/home/ucl/cp3/bdepoort/LISA
+
+    # FEW data files downloaded in the image, missing files download to FEW_FILE_DOWNLOAD_DIR
+    export FEW_FILE_EXTRA_PATHS=/opt/few-data
+
+    # writable FEW storage outside the image
+    export FEW_FILE_STORAGE_DIR=${FEW_FILE_STORAGE_DIR:-/home/ucl/cp3/bdepoort/LISA/few-data}
+    export FEW_FILE_DOWNLOAD_DIR=${FEW_FILE_DOWNLOAD_DIR:-$FEW_FILE_STORAGE_DIR}
+
+    # numba caches FEW's jit functions; site-packages is read-only, so cache outside the image
+    export NUMBA_CACHE_DIR=${NUMBA_CACHE_DIR:-/home/ucl/cp3/bdepoort/LISA/numba-cache}
+
+%post
+    set -eux
+    export VIRTUAL_ENV=/opt/venv
+    export PATH=/opt/venv/bin:$PATH
+    SEF=/home/ucl/cp3/bdepoort/LISA/StableEMRIFisher
+
+    uv pip install --no-cache -r /opt/requirements.txt -c /opt/base-constraints.txt
+
+    # StableEMRIFisher, editable (pip install -e .) at its host path. Its [response]
+    # extras are not installed: they would replace the l2d-dev lisatools of the base.
+    mkdir -p "$(dirname "$SEF")"
+    mv /opt/src/StableEMRIFisher "$SEF"
+    rm -rf /opt/src
+    cd "$SEF"
+    uv pip install --no-cache -e . -c /opt/base-constraints.txt
+    cd /
+
+    # FEW data files of the eccentric Kerr and the 1PAT1R models. For all files used
+    # by the FEW test suite instead, use few_files fetch --tag testfile with the same env vars.
+    mkdir -p /opt/few-data
+    FEW_FILE_STORAGE_DIR=/opt/few-data FEW_FILE_DOWNLOAD_DIR=/opt/few-data python -c "
+from few import get_file_manager
+fm = get_file_manager()
+for f in ('KerrEccEqFluxData.h5', 'ZNAmps_l10_m10_n55_DS2Outer.h5',
+          'Trajectory1PAT1R.h5', 'Amplitudes1PAT1R.h5'):
+    print(fm.get_file(f))
+"
+    uv pip list --format=freeze > /opt/env-freeze.txt
+
+%test
+    export PATH=/opt/venv/bin:$PATH
+
+    # $HOME is unavailable during `apptainer build`: FEW, numba, matplotlib caches in tmp
+    scratch=$(mktemp -d)
+    export FEW_FILE_STORAGE_DIR=$scratch FEW_FILE_DOWNLOAD_DIR=$scratch MPLCONFIGDIR=$scratch
+    export NUMBA_CACHE_DIR=$scratch/numba-cache
+
+    # some FEW tests drop all FEW_* variables and fall back to platformdirs, so reset these as well
+    export HOME=$scratch XDG_DATA_HOME=$scratch/data XDG_CACHE_HOME=$scratch/cache XDG_CONFIG_HOME=$scratch/config
+    python -c "import lisatools; print('cpu backend:', lisatools.has_backend('cpu'))"
+    python -c "import stableemrifisher; print('stableemrifisher', stableemrifisher.__file__)"
+
+    # CPU backend at build time, run apptainer test --nv lisatools.sif on a GPU node for cuda12x
+    python -m unittest few.tests.test_circ1pat1r
+
+    # StableEMRIFisher fast tests (a few minutes on a CPU). The response tests are skipped:
+    # they require the released lisaanalysistools 1.2.0 / fastlisaresponse 1.1.17.
+    cd /home/ucl/cp3/bdepoort/LISA/StableEMRIFisher
+    pytest -p no:cacheprovider
+
+%labels
+    Author Bert Depoorter
+    Arch x86_64
+    Description lisaanalysistools (l2d-dev) with CUDA backend + FEW 2.2.1 + StableEMRIFisher (editable)
+
+%help
+    Run with GPU access, with the host checkouts bound (live StableEMRIFisher code):
+        apptainer exec --nv -B /home/ucl/cp3/bdepoort/LISA lisatools.sif python script.py
+    Check backend:        apptainer exec --nv lisatools.sif python -c "import lisatools; print(lisatools.has_backend('cuda'))"
+    Installed versions:   apptainer exec lisatools.sif cat /opt/env-freeze.txt

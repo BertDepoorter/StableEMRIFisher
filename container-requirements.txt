@@ -1,10 +1,18 @@
-# Python dependencies for the upper container layer 
+# Python dependencies for the upper container layer (lisatools_env_x86.def).
+# StableEMRIFisher itself is installed separately, in editable mode.
 gaplike
 ipykernel
 pytdi
 pywavelet
 segwo
+# FEW 2.x: StableEMRIFisher and PE_runs/src use GenerateEMRIWaveform, removed in FEW 3
 fastemriwaveforms-cuda12x==2.2.1.post1
 lisaorbits>=3.0      # OEMOrbits (t0 of the Mojito orbits)
-pytest               # FEW test suite in %test
+pytest               # FEW and StableEMRIFisher test suites in %test
 python-dotenv        # .env credentials for the Mojito catalog
+# PE_runs/src (Few_1PAT1R_Scripts)
+eryn
+corner
+pandas
+ruamel.yaml
+seaborn
