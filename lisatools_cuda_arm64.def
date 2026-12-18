@@ -1,0 +1,114 @@
+Bootstrap: docker
+From: nvidia/cuda:{{ CUDA_VERSION }}-devel-ubuntu24.04
+
+# BASE LAYER: CUDA toolchain + everything compiled against it 
+# (cupy, GPUBackendTools, lisaanalysistools). 
+# Rebuild only when CUDA, the compiled packages or their sources change.
+# Pure-Python dependencies go in the upper layer, lisatools_env_arm64.def.
+
+# Must be built on an aarch64 machine (e.g. a GH200 / Grace-Hopper node)
+# nvidia/cuda image is multi-arch and Docker Hub serves the arm64 variant.
+
+# Relative %files paths resolve against the directory the build is run from, which must contain:
+#   ./GPUBackendTools/        git checkout of the feat-quintic-spline branch (has Interpolate.cu and quinticspline.cu kernels)
+#   ./lisa-analysis-tools/    lisa-analysis-tools checkout at l2d-dev for compatibility with the mojito data
+#   ./lisatools_cuda_arm64.def
+#
+#   To avoid trouble with GBGPU, its best to remove gbgpu from the pyproject.toml in the lisa-analysis-tools repo
+#   as well as the gpubackendtools requirement
+#
+#   To create the container:
+#   apptainer build --build-arg CUDA_ARCH="90" lisatools_base.sif lisatools_cuda_arm64.def
+#
+# CUDA_ARCH must match the target GPU(s): 90 = H100/GH200, 80 = A100, 89 = L40S.
+# It is set explicitly because the build node usually has no GPU
+
+
+%arguments
+    CUDA_VERSION=12.6.3
+    CUDA_ARCH=90
+    CUPY_PKG=cupy-cuda12x
+    MARCH=armv8-a
+    GBT_VERSION=0.1.1.post54
+
+%files
+    GPUBackendTools /opt/src/GPUBackendTools
+    lisa-analysis-tools /opt/src/lisa-analysis-tools
+
+%environment
+    export PATH=/opt/venv/bin:$PATH
+    export VIRTUAL_ENV=/opt/venv
+    export CUDA_HOME=/usr/local/cuda
+    export LD_LIBRARY_PATH=/usr/local/cuda/lib64:${LD_LIBRARY_PATH:-}
+    export PYTHONNOUSERSITE=1
+
+%post
+    set -eux
+    export DEBIAN_FRONTEND=noninteractive
+
+    # installl dependencies for compiling lisatools 
+    apt-get update
+    apt-get install -y --no-install-recommends \
+        build-essential gfortran cmake ninja-build git pkg-config \
+        python3.12 python3.12-dev python3.12-venv python3-pip \
+        libhdf5-dev liblapacke-dev ca-certificates curl
+    rm -rf /var/lib/apt/lists/*
+
+    python3.12 -m venv /opt/venv
+    # uv pip only targets a venv found via VIRTUAL_ENV (or ./.venv)
+    export VIRTUAL_ENV=/opt/venv
+    export PATH=/opt/venv/bin:$PATH
+    export CUDA_HOME=/usr/local/cuda
+    export PATH=$CUDA_HOME/bin:$PATH
+
+    pip install --no-cache-dir uv
+    export UV_INDEX_STRATEGY=unsafe-best-match
+    # mojito / mojito-processor are pulled from non-PyPI indices.
+    export UV_EXTRA_INDEX_URL="https://test.pypi.org/simple/"
+
+    # setuptools_scm cannot see git metadata reliably inside the container.
+    export SETUPTOOLS_SCM_PRETEND_VERSION=0.0.0
+    export SETUPTOOLS_SCM_PRETEND_VERSION_FOR_GPUBACKENDTOOLS={{ GBT_VERSION }}
+    export SETUPTOOLS_SCM_PRETEND_VERSION_FOR_LISAANALYSISTOOLS=0.0.0
+
+    # 1) Build requirements
+    uv pip install \
+        "nanobind==2.12.0" cython numpy scikit-build-core setuptools_scm h5py "{{ CUPY_PKG }}"
+
+    # 2) GPUBackendTools with CUDA backend.
+    uv pip install --no-build-isolation \
+        -C cmake.define.GBT_WITH_GPU=ON \
+        -C cmake.define.GBT_CUDA_ARCH="{{ CUDA_ARCH }}" \
+        -C cmake.define.GBT_MARCH={{ MARCH }} \
+        /opt/src/GPUBackendTools
+
+    # 3) lisaanalysistools with CUDA backend
+    uv pip install --no-build-isolation \
+        -C cmake.define.LISATOOLS_WITH_GPU=ON \
+        -C cmake.define.LISATOOLS_CUDA_ARCH="{{ CUDA_ARCH }}" \
+        -C cmake.define.LISATOOLS_MARCH={{ MARCH }} \
+        "/opt/src/lisa-analysis-tools[testing]"
+
+    # Fail the build if step 3 replaced the local GPUBackendTools checkout.
+    test "$(uv pip show gpubackendtools | sed -n 's/^Version: //p')" = "{{ GBT_VERSION }}"
+
+    # Freeze configuration for upper layer with pure python dependencies
+    uv pip list --format=freeze > /opt/base-constraints.txt
+
+    # Keep the image small and clear build artifacts inside container
+    rm -rf /opt/src /root/.cache
+
+%test
+    export PATH=/opt/venv/bin:$PATH
+    # Import chekcs
+    python -c "import lisatools, gpubackendtools; print('lisatools', lisatools.__file__)"
+    python -c "import lisatools; print('cpu backend:', lisatools.has_backend('cpu'))"
+
+%labels
+    Author Bert Depoorter
+    Arch arm64
+    Description lisaanalysistools with CUDA backend (base layer)
+
+%help
+    Base layer. Build the upper layer with lisatools_env_arm64.def.
+    Check backend:  apptainer exec --nv lisatools_base.sif python -c "import lisatools; print(lisatools.has_backend('cuda'))"
