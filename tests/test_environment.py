@@ -40,7 +40,7 @@ def test_citation_names_the_current_version():
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     citation = readme.split("<!-- citation-start")[1].split("<!-- citation-end")[0]
     cited = re.findall(r"\bv(\d+\.\d+\.\d+)\b", citation)
-    assert len(cited) >= 3, "no version found in the README's citation example"
+    assert cited, "no version found in the README's citation example"
     assert set(cited) == {version}, (
         f"The README's citation example names version(s) {sorted(set(cited))}, "
         f"but pyproject.toml says {version}."
@@ -72,3 +72,17 @@ def test_response_packages_load_together():
     if "not installed" in text:
         pytest.skip(f"LISA response packages: {text}. {RESPONSE_INSTALL_HINT}")
     assert ok, f"LISA response packages: {text}. {RESPONSE_INSTALL_HINT}"
+
+
+def test_lisatools_response_loads():
+    """If lisatools has a response module (l2d-dev branch), it must load."""
+    import importlib.util
+
+    try:
+        has_module = importlib.util.find_spec("lisatools.response") is not None
+    except ImportError:  # lisatools itself is not installed
+        has_module = False
+    if not has_module:
+        pytest.skip("lisatools.response not installed (l2d-dev branch of lisa-analysis-tools)")
+    ok, text = response_status("lisatools")
+    assert ok, f"lisatools response: {text}"

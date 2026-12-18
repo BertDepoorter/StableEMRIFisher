@@ -80,9 +80,18 @@ def gpu_status():
     )
 
 
+# lisatools.response exists only on the l2d-dev branch of lisa-analysis-tools
+LISATOOLS_RESPONSE_HINT = (
+    "install lisa-analysis-tools from its l2d-dev branch (e.g. in the container "
+    "of lisatools_env_x86.def)"
+)
+
+
 @functools.lru_cache(maxsize=None)
-def response_status():
-    """(True if the LISA response can be used, description)."""
+def response_status(response_backend="fastlisaresponse"):
+    """(True if the LISA response of a backend can be used, description)."""
+    if response_backend == "lisatools":
+        return _lisatools_response_status()
     missing = [dist for dist in RESPONSE_PINS if _version(dist) is None]
     if missing:
         return False, f"{', '.join(missing)} not installed"
@@ -101,6 +110,23 @@ def response_status():
     if result.returncode != 0:
         detail = (result.stderr.strip().splitlines() or [f"exit code {result.returncode}"])[-1]
         return False, f"installed, but loading them together fails: {detail}"
+    return True, "available"
+
+
+def _lisatools_response_status():
+    if _version("lisaanalysistools") is None:
+        return False, "lisaanalysistools not installed"
+    probe = (
+        "from lisatools.response import ResponseWrapper; "
+        "from lisatools.detector import EqualArmlengthOrbits; "
+        "EqualArmlengthOrbits()"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", probe], capture_output=True, text=True, timeout=300
+    )
+    if result.returncode != 0:
+        detail = (result.stderr.strip().splitlines() or [f"exit code {result.returncode}"])[-1]
+        return False, f"lisatools.response not usable: {detail}"
     return True, "available"
 
 
@@ -129,6 +155,7 @@ def environment_report():
         f"GPU:      {gpu_text}" + ("" if gpu_backend else f". {GPU_INSTALL_HINT}"),
         f"Response: {_response_versions()}"
         + ("" if response_ok else f". {response_text}. {RESPONSE_INSTALL_HINT}"),
+        f"Response (lisatools.response, l2d-dev): {response_status('lisatools')[1]}",
         "Note: FEW downloads its data files the first time a waveform model is "
         "used, which needs an internet connection and can take a few minutes.",
     ]
@@ -171,7 +198,7 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
         not_tested.append('slow tests (run them with: pytest -m slow)')
 
     terminalreporter.section("StableEMRIFisher environment")
-    for line in environment_report()[:3]:
+    for line in environment_report()[:4]:
         terminalreporter.write_line(line)
     if not_tested:
         terminalreporter.write_line("Not tested in this run:")
@@ -252,6 +279,16 @@ def gpu_backend():
 def backend(request):
     """Runs a test on the CPU and, if available, on the GPU."""
     return CPU if request.param == "cpu" else gpu_backend()
+
+
+@pytest.fixture(scope="session", params=["fastlisaresponse", "lisatools"])
+def response_backend(request):
+    """Runs a response test once per response backend that is installed."""
+    ok, text = response_status(request.param)
+    if not ok:
+        hint = LISATOOLS_RESPONSE_HINT if request.param == "lisatools" else RESPONSE_INSTALL_HINT
+        pytest.skip(f"{request.param} response: {text}. {hint}")
+    return request.param
 
 
 @pytest.fixture(scope="session")

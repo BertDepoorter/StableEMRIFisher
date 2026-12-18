@@ -1,10 +1,14 @@
-"""The Fisher matrix with the LISA response (fastlisaresponse and lisatools)."""
+"""The Fisher matrix with the LISA response.
+
+Each test runs once per response backend that is installed (see
+`stableemrifisher.utils.response`): the released fastlisaresponse, and
+lisatools.response of the l2d-dev branch of lisa-analysis-tools.
+"""
 
 import numpy as np
 import pytest
 
 from cases import DT, T_OBS, TEST_PARAMS
-from conftest import RESPONSE_INSTALL_HINT, response_status
 from stableemrifisher.utils.analysis import inner_product
 
 pytestmark = pytest.mark.slow
@@ -13,15 +17,36 @@ pytestmark = pytest.mark.slow
 # finite differences of the response-wrapped waveform
 PARAM_NAMES = TEST_PARAMS + ["dist", "qS"]
 
+# the same start of the waveform in both backends: 10000 s cut from the start,
+# with the waveform starting at time 0 of the orbits
+RESPONSE_START = {
+    "fastlisaresponse": dict(t0=10000.0),
+    "lisatools": dict(t0=0.0, t_buffer=10000.0),
+}
+
+
+def response_kwargs(backend, response_backend, **extra):
+    """Response kwargs of the tests; the orbits are left to the default."""
+    kwargs = dict(
+        Tobs=T_OBS,
+        dt=DT,
+        index_lambda=8,
+        index_beta=7,
+        remove_garbage="zero",
+        flip_hx=True,
+        is_ecliptic_latitude=False,
+        order=20,
+        tdi="1st generation",
+        # the response and its default orbits on the backend of the test
+        force_backend=backend.few_backend,
+        **RESPONSE_START[response_backend],
+    )
+    kwargs.update(extra)
+    return kwargs
+
 
 @pytest.fixture(scope="module")
-def make_response_sef(model, backend):
-    ok, text = response_status()
-    if not ok:
-        pytest.skip(f"LISA response packages: {text}. {RESPONSE_INSTALL_HINT}")
-
-    from fastlisaresponse import ResponseWrapper
-    from lisatools.detector import EqualArmlengthOrbits
+def make_response_sef(model, backend, response_backend):
     from lisatools.sensitivity import A1TDISens, E1TDISens, get_sensitivity
 
     from stableemrifisher.fisher import StableEMRIFisher
@@ -30,23 +55,8 @@ def make_response_sef(model, backend):
         return StableEMRIFisher(
             waveform_class=model.waveform_class,
             waveform_class_kwargs=model.generator_kwargs(backend),
-            ResponseWrapper=ResponseWrapper,
-            ResponseWrapper_kwargs=dict(
-                Tobs=T_OBS,
-                dt=DT,
-                index_lambda=8,
-                index_beta=7,
-                t0=10000.0,
-                remove_garbage="zero",
-                flip_hx=True,
-                is_ecliptic_latitude=False,
-                # on the same backend as the response (by default, a GPU if there is one)
-                orbits=EqualArmlengthOrbits(force_backend=backend.few_backend),
-                order=20,
-                tdi="1st generation",
-                tdi_chan="AE",
-                force_backend=backend.few_backend,
-            ),
+            ResponseWrapper=response_backend,
+            ResponseWrapper_kwargs=response_kwargs(backend, response_backend, tdi_chan="AE"),
             noise_model=get_sensitivity,
             noise_kwargs=[{"sens_fn": A1TDISens}, {"sens_fn": E1TDISens}],
             deriv_type=deriv_type,
@@ -94,37 +104,31 @@ def test_response_stable_matches_direct(make_response_sef, response_run, model, 
         assert mismatch < 1e-8, f"{p}: mismatch {mismatch:.1e}"
 
 
-def test_response_xyz_correlated_matches_aet(model, backend):
+def test_response_xyz_correlated_matches_aet(model, backend, response_backend):
     """Correlated LISA XYZ (3x3 CSD) matches orthogonal uncorrelated AET."""
-    ok, text = response_status()
-    if not ok:
-        pytest.skip(f"LISA response packages: {text}. {RESPONSE_INSTALL_HINT}")
-
-    from fastlisaresponse import ResponseWrapper
+    from stableemrifisher.utils.response import get_response_wrapper
     from lisatools.detector import EqualArmlengthOrbits
     from lisatools.sensitivity import (
         A1TDISens,
         E1TDISens,
         T1TDISens,
-        XYZ1SensitivityMatrix,
+        X1TDISens,
+        XY1TDISens,
+        Y1TDISens,
+        YZ1TDISens,
+        Z1TDISens,
+        ZX1TDISens,
         get_sensitivity,
     )
 
     from stableemrifisher.fisher import StableEMRIFisher
 
-    common_resp = dict(
-        Tobs=T_OBS,
-        dt=DT,
-        index_lambda=8,
-        index_beta=7,
-        t0=10000.0,
-        remove_garbage="zero",
-        flip_hx=True,
-        is_ecliptic_latitude=False,
+    # the wrapper class and an orbits instance given explicitly, shared by both
+    ResponseWrapper = get_response_wrapper(response_backend)
+    common_resp = response_kwargs(
+        backend,
+        response_backend,
         orbits=EqualArmlengthOrbits(force_backend=backend.few_backend),
-        order=20,
-        tdi="1st generation",
-        force_backend=backend.few_backend,
     )
     sef_aet = StableEMRIFisher(
         waveform_class=model.waveform_class,
@@ -145,8 +149,17 @@ def test_response_xyz_correlated_matches_aet(model, backend):
         waveform_class_kwargs=model.generator_kwargs(backend),
         ResponseWrapper=ResponseWrapper,
         ResponseWrapper_kwargs=dict(common_resp, tdi_chan="XYZ"),
+        # the elements of XYZ1SensitivityMatrix, which on the l2d-dev branch
+        # takes domain settings instead of a frequency array
         noise_model=lambda f: np.asarray(
-            XYZ1SensitivityMatrix(f, return_type="PSD").sens_mat
+            [
+                [get_sensitivity(f, sens_fn=s, return_type="PSD") for s in row]
+                for row in (
+                    (X1TDISens, XY1TDISens, ZX1TDISens),
+                    (XY1TDISens, Y1TDISens, YZ1TDISens),
+                    (ZX1TDISens, YZ1TDISens, Z1TDISens),
+                )
+            ]
         ),
         noise_kwargs={},
         der_order=2,
